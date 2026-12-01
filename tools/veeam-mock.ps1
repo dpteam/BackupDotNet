@@ -25,14 +25,27 @@
 param(
     [int]$Port = 9419,
     [ValidateSet('ok', 'failed', 'warning', 'working', 'empty')]
-    [string]$Scenario = 'ok'
+    [string]$Scenario = 'ok',
+    # Расписание задания, как его отдаёт Veeam: от него зависит порог свежести.
+    #   daily     — каждый день (26 ч)
+    #   weekdays  — по будням (76 ч: пятница → понедельник)
+    #   weekly    — раз в неделю (172 ч)
+    #   monthly   — раз в месяц (768 ч)
+    #   manual    — только вручную (свежесть не проверяется)
+    #   periodic  — каждые N минут
+    [ValidateSet('daily', 'weekdays', 'weekly', 'monthly', 'manual', 'periodic')]
+    [string]$Schedule = 'daily',
+    # Возраст последней успешной сессии в часах: так проверяется порог свежести.
+    [int]$AgeHours = 1
 )
 
 $ErrorActionPreference = 'Stop'
 
 $now = (Get-Date).ToUniversalTime()
-$created = $now.AddMinutes(-25).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-$ended = $now.AddMinutes(-20).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+# Возраст сессии задаётся параметром: так можно проверить, что недельное
+# задание с копией двухдневной давности не падает в FAIL.
+$ended = $now.AddHours(-1 * $AgeHours).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+$created = $now.AddHours(-1 * $AgeHours - 0.5).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
 
 function Json-Str($s) {
     if ($null -eq $s) { return 'null' }
@@ -70,6 +83,16 @@ $sessionJson = switch ($Scenario) {
 }
 
 $hasJob = ($Scenario -ne 'empty')
+
+# Расписание задания в том виде, в каком его отдаёт Veeam B&R 12.
+$scheduleJson = switch ($Schedule) {
+    'daily'    { '{"runManually":false,"daily":{"dailyType":"Everyday","days":[]}}' }
+    'weekdays' { '{"runManually":false,"daily":{"dailyType":"Weekdays","days":["Monday","Tuesday","Wednesday","Thursday","Friday"]}}' }
+    'weekly'   { '{"runManually":false,"weekly":{"days":["Friday"]}}' }
+    'monthly'  { '{"runManually":false,"monthly":{"dayOfMonth":1}}' }
+    'manual'   { '{"runManually":true}' }
+    'periodic' { '{"runManually":false,"periodically":{"periodMinutes":60}}' }
+}
 
 function Write-Response($stream, $code, $json) {
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
@@ -153,6 +176,17 @@ try {
                 $data = if ($hasJob) { '[{"id":"job-1","name":"Backup 1C","type":"Backup"}]' } else { '[]' }
                 $total = if ($hasJob) { 1 } else { 0 }
                 Write-Response $stream 200 ('{"data":' + $data + ',"pagination":{"total":' + $total + ',"count":' + $total + ',"skip":0}}')
+                continue
+            }
+
+            # Карточка задания: из неё коллектор берёт расписание и считает
+            # порог свежести (недельное задание не должно падать в FAIL).
+            if ($path -like '/api/v1/jobs/*' -and $method -eq 'GET') {
+                if (-not $hasJob) {
+                    Write-Response $stream 404 '{"message":"job not found"}'
+                    continue
+                }
+                Write-Response $stream 200 ('{"id":"job-1","name":"Backup 1C","type":"Backup","isDisabled":false,"schedule":' + $scheduleJson + '}')
                 continue
             }
 

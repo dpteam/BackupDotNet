@@ -73,6 +73,29 @@ public sealed class WmiTarget
 	}
 
 	/// <summary>
+	/// Приводит логин к виду, который понимает WMI.
+	///
+	/// Если домен не указан («admin», «svc-monitor»), считаем учётную запись
+	/// локальной для целевого сервера и подставляем «.\» — иначе Windows
+	/// пытается проверить её в текущем домене и получает отказ. Ввести «.\admin»
+	/// или «DOMAIN\admin» по-прежнему можно явно.
+	/// </summary>
+	public static string NormalizeUser(string user)
+	{
+		if (string.IsNullOrWhiteSpace(user))
+		{
+			return "";
+		}
+		string u = user.Trim();
+		// Уже с доменом или локальной приставкой, либо UPN (user@domain).
+		if (u.IndexOf('\\') >= 0 || u.IndexOf('@') >= 0)
+		{
+			return u;
+		}
+		return ".\\" + u;
+	}
+
+	/// <summary>
 	/// Scope для указанного пространства имён. Не кэшируем: соединение
 	/// привязано к сессии DCOM, а коллектор вызывается из разных потоков.
 	/// Стоимость создания невелика по сравнению с самим запросом по сети.
@@ -95,7 +118,7 @@ public sealed class WmiTarget
 			options.Timeout = TimeSpan.FromSeconds(Math.Max(5, TimeoutSeconds));
 			if (!string.IsNullOrEmpty(User))
 			{
-				options.Username = User;
+				options.Username = NormalizeUser(User);
 				options.Password = Password ?? "";
 			}
 		}

@@ -114,6 +114,16 @@ public static class PolicyEngine
 			return run;
 		}
 		checks.Add(new Check("reachable", passed: true, ""));
+		// Коллектор сказал «расписание вручную» — свежесть не проверяем вообще:
+		// такое задание может месяцами не запускаться, и это норма.
+		if (cr.FreshnessHours < 0)
+		{
+			run.Status = BackupStatus.Ok;
+			run.ConsecutiveFailures = 0;
+			run.Message = "запускается вручную — свежесть не проверяется";
+			checks.Add(new Check("freshness", passed: true, "задание с ручным запуском"));
+			return run;
+		}
 		if (!cr.LastSuccess.HasValue)
 		{
 			bool hasErrors = cr.Errors.Count > 0;
@@ -130,7 +140,7 @@ public static class PolicyEngine
 		double ageHours = (DateTime.UtcNow - lastUtc).TotalHours;
 		// Порог берём у источника, если он его задал: недельное задание не
 		// должно падать в FAIL от суточного порога компании.
-		int threshold = Freshness.EffectiveHours(p, source);
+		int threshold = Freshness.EffectiveHours(p, source, cr);
 		bool fresh = ageHours <= (double)threshold;
 		checks.Add(new Check("freshness", fresh, $"{ageHours:0.#} ч назад (порог {threshold} ч)"));
 		if (!fresh)

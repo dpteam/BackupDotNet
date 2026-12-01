@@ -424,8 +424,7 @@ public static class CompanyValidator
 			if (hvUser.Length == 0)
 			{
 				Warn(res, "username", "для удалённого Hyper-V нужна учётная запись с правами на WMI (иначе используется учётная запись службы)");
-			}
-			break;
+			}			break;
 		}
 		}
 	}

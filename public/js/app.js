@@ -7529,7 +7529,7 @@
       { key: 'host', label: 'Сервер Hyper-V', dflt: '',
         hint: 'пусто = эта машина' },
       { key: 'username', label: 'Логин', dflt: '',
-        hint: 'домен\\пользователь с правами на WMI' },
+        hint: 'admin = локальная учётная запись сервера; или DOMAIN\\admin' },
       { key: 'password', label: 'Пароль', type: 'password', dflt: '' },
       // Ключ именно checkpoints.maxAgeDays: коллектор читает вложенное поле,
       // а прежний snapshotMaxAgeDays не читался вообще — настройка не работала.
@@ -7967,7 +7967,7 @@
       h += input('Сервер Hyper-V', 'src.' + idx + '.host', src.host, 'text',
         'пусто = эта машина; иначе имя или IP сервера с Hyper-V');
       h += input('Логин', 'src.' + idx + '.username', src.username, 'text',
-        'домен\\пользователь; нужен «Администратор» или «Hyper-V Administrators»');
+        'можно «admin» — тогда это локальная учётная запись сервера; или «DOMAIN\\admin»');
       h += input('Пароль', 'src.' + idx + '.password', '', 'password',
         src.hasPassword ? 'задан — оставьте пустым, чтобы не менять' : 'будет зашифрован в secrets.json');
       h += input('Таймаут, с', 'src.' + idx + '.timeoutSeconds', src.timeoutSeconds || 40, 'number', 'WMI по сети медленнее локального');

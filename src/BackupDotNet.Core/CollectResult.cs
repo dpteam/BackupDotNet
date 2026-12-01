@@ -45,6 +45,16 @@ public class CollectResult
 	/// </summary>
 	public bool IsInventory;
 
+	/// <summary>
+	/// Сколько часов копия может не обновляться, если это знает сам коллектор.
+	/// 0 — не знает (действуют настройки источника и политика компании).
+	/// -1 — проверять свежесть не нужно: задание запускается вручную.
+	///
+	/// Зачем: у Veeam есть расписание задания, и недельный бэкап не должен
+	/// падать в FAIL от суточного порога компании.
+	/// </summary>
+	public int FreshnessHours;
+
 	public bool NoData;
 
 	public Dictionary<string, object> Details = new Dictionary<string, object>();
@@ -72,6 +82,10 @@ public class CollectResult
 		d["noData"] = NoData;
 		d["isHealth"] = IsHealth;
 		d["isInventory"] = IsInventory;
+		if (FreshnessHours != 0)
+		{
+			d["freshnessHours"] = FreshnessHours;
+		}
 		d["isUptime"] = IsUptime;
 		d["sessionFailures"] = SessionFailures;
 		d["responseMs"] = ResponseMs;
@@ -109,6 +123,7 @@ public class CollectResult
 		r.NoData = Json.Bool(Json.Get(d, "noData"));
 		r.IsHealth = Json.Bool(Json.Get(d, "isHealth"));
 		r.IsInventory = Json.Bool(Json.Get(d, "isInventory"));
+		r.FreshnessHours = Json.Int(Json.Get(d, "freshnessHours"));
 		r.IsUptime = Json.Bool(Json.Get(d, "isUptime"));
 		r.SessionFailures = Json.Int(Json.Get(d, "sessionFailures"));
 		r.ResponseMs = Json.Long(Json.Get(d, "responseMs"));

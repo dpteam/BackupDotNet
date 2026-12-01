@@ -171,6 +171,8 @@ public class VeeamRestCollector : ICollector
 		{
 			allowedTypes.Add(Json.Str(o4));
 		}
+		// Расписание одного задания не меняется между опросами: кэш на прогон.
+		Dictionary<string, int> scheduleCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 		foreach (string jobName in targets)
 		{
 			CollectResult r = MakeResult(company, source, jobName);
@@ -188,6 +190,26 @@ public class VeeamRestCollector : ICollector
 				r.Message = "нет сессий";
 				list.Add(r);
 				continue;
+			}
+			// Расписание задания из Veeam: оно точнее любых настроек — недельное
+			// задание не должно падать в FAIL от суточного порога компании.
+			string expectFrom = "по расписанию Veeam";
+			int expectHours = ExpectedHoursOf(baseUrl, jid2, token, apiVersion, ignoreCert, timeout, scheduleCache);
+			if (expectHours == 0)
+			{
+				// Расписание не отдалось (старая версия API, урезанные права) —
+				// выводим интервал из самой истории запусков.
+				expectHours = ObservedHours(lst2);
+				expectFrom = "по истории запусков";
+			}
+			if (expectHours != 0)
+			{
+				r.FreshnessHours = expectHours;
+				// Видно в интерфейсе, откуда взялся порог: иначе «почему 170 ч»
+				// выглядит загадкой.
+				r.Details["freshnessFromSchedule"] = (expectHours < 0)
+					? "вручную"
+					: (expectHours + " ч " + expectFrom);
 			}
 			Dictionary<string, object> latest = lst2[0];
 			string sessionType = Json.GetStr(latest, "sessionType", "");
@@ -287,9 +309,164 @@ public class VeeamRestCollector : ICollector
 		return list;
 	}
 
-	private static void ParseSessionResult(Dictionary<string, object> session, out string result, out string message)
+	/// <summary>
+	/// Сколько часов задание может не запускаться по своему расписанию.
+	/// 0 — расписание неизвестно (действуют настройки источника и политика),
+	/// -1 — запуск только вручную, свежесть проверять бессмысленно.
+	///
+	/// Зачем: у Veeam расписание есть, и оно точнее любых догадок. Недельное
+	/// задание не должно падать в FAIL от суточного порога компании — именно
+	/// это и выглядело как «бэкап успешен, но статус FAIL».
+	/// </summary>
+	private static int ExpectedHoursOf(string baseUrl, string jobId, string token, string apiVersion,
+		bool ignoreCert, int timeoutSec, Dictionary<string, int> cache)
 	{
-		result = "";
+		if (string.IsNullOrEmpty(jobId))
+		{
+			return 0;
+		}
+		int known;
+		if (cache.TryGetValue(jobId, out known))
+		{
+			return known;
+		}
+		int hours = 0;
+		try
+		{
+			if (Http(baseUrl + "/api/v1/jobs/" + Uri.EscapeDataString(jobId), token, apiVersion, ignoreCert, timeoutSec,
+				out var _, out var body, out var err))
+			{
+				hours = ExpectedHoursFromSchedule(Json.AsObject(Json.Get(Json.ParseObject(body), "schedule")));
+			}
+			else
+			{
+				Log.Debug("Veeam: расписание задания " + jobId + " не получено: " + err);
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Debug("Veeam: расписание задания " + jobId + ": " + ex.Message);
+		}
+		cache[jobId] = hours;
+		return hours;
+	}
+
+	/// <summary>
+	/// Порог из истории запусков: медианный интервал между сессиями × 1.5.
+	/// Нужен, когда расписание недоступно (старый API, урезанные права), —
+	/// иначе недельное задание снова падало бы в FAIL от суточного порога.
+	/// Медиана, а не среднее: повторные попытки идут парами и портят среднее.
+	/// </summary>
+	public static int ObservedHours(List<Dictionary<string, object>> sessions)
+	{
+		if (sessions == null || sessions.Count < 3)
+		{
+			return 0;
+		}
+		List<DateTime> times = new List<DateTime>();
+		foreach (Dictionary<string, object> s in sessions)
+		{
+			DateTime? t = BackupRun.ParseDateNullable(Json.Get(s, "endTime"));
+			if (!t.HasValue)
+			{
+				t = BackupRun.ParseDateNullable(Json.Get(s, "creationTime"));
+			}
+			if (t.HasValue)
+			{
+				times.Add(t.Value);
+			}
+		}
+		if (times.Count < 3)
+		{
+			return 0;
+		}
+		times.Sort();
+		List<double> gaps = new List<double>();
+		for (int i = 1; i < times.Count; i++)
+		{
+			gaps.Add((times[i] - times[i - 1]).TotalHours);
+		}
+		gaps.Sort();
+		double median = gaps[gaps.Count / 2];
+		if (median <= 0.0)
+		{
+			return 0;
+		}
+		int hours = (int)Math.Round(median * 1.5);
+		if (hours < 4)
+		{
+			hours = 4;
+		}
+		if (hours > 24 * 32)
+		{
+			hours = 24 * 32;
+		}
+		return hours;
+	}
+
+	/// <summary>
+	/// Порог свежести из расписания Veeam. Разные версии API кладут тип дня
+	/// то внутрь <c>daily</c>, то на верхний уровень, поэтому смотрим оба места.
+	/// </summary>
+	public static int ExpectedHoursFromSchedule(Dictionary<string, object> schedule)
+	{
+		if (schedule == null || schedule.Count == 0)
+		{
+			return 0;
+		}
+		if (Json.Bool(Json.Get(schedule, "runManually")))
+		{
+			return -1;
+		}
+		Dictionary<string, object> per = Json.AsObject(Json.Get(schedule, "periodically"));
+		if (per.Count > 0)
+		{
+			int minutes = Json.Int(Json.Get(per, "periodMinutes"), 0);
+			if (minutes > 0)
+			{
+				return Math.Max(2, minutes * 2 / 60 + 2);
+			}
+		}
+		if (Json.AsObject(Json.Get(schedule, "continuous")).Count > 0)
+		{
+			return 6;
+		}
+		if (Json.AsObject(Json.Get(schedule, "monthly")).Count > 0)
+		{
+			return 24 * 32;
+		}
+		if (Json.AsObject(Json.Get(schedule, "weekly")).Count > 0)
+		{
+			return 24 * 7 + 4;
+		}
+		Dictionary<string, object> day = Json.AsObject(Json.Get(schedule, "daily"));
+		if (day.Count > 0 || schedule.ContainsKey("dailyType"))
+		{
+			string type = Json.GetStr(day, "dailyType", Json.GetStr(schedule, "dailyType", "Everyday"));
+			if (string.Equals(type, "Weekdays", StringComparison.OrdinalIgnoreCase))
+			{
+				// Пятница → понедельник: 72 часа, плюс запас.
+				return 24 * 3 + 4;
+			}
+			if (string.Equals(type, "SelectedDays", StringComparison.OrdinalIgnoreCase))
+			{
+				int days = Json.AsArray(Json.Get(day, "days")).Count;
+				if (days <= 0)
+				{
+					days = Json.AsArray(Json.Get(schedule, "days")).Count;
+				}
+				if (days > 0 && days < 7)
+				{
+					return 24 * (7 / days + 1) + 4;
+				}
+			}
+			return 26;
+		}
+		return 0;
+	}
+
+	private static void ParseSessionResult(Dictionary<string, object> session, out string result, out string message)
+	{		result = "";
 		message = "";
 		object raw = Json.Get(session, "result");
 		if (raw != null)
@@ -306,8 +483,7 @@ public class VeeamRestCollector : ICollector
 		}
 	}
 
-	private static bool IsTechnicalSession(string sessionType)
-	{
+	private static bool IsTechnicalSession(string sessionType)	{
 		if (string.IsNullOrEmpty(sessionType))
 		{
 			return false;

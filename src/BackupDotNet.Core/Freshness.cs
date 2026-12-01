@@ -18,8 +18,14 @@ namespace BackupDotNet.Core;
 public static class Freshness
 {
 	/// <summary>Часы, после которых копия считается устаревшей.</summary>
-	public static int ThresholdHours(Policy policy, Source source)
+	public static int ThresholdHours(Policy policy, Source source, CollectResult cr = null)
 	{
+		// Коллектор знает расписание задания лучше всех: у Veeam оно есть,
+		// у файловых проверок — нет. Это самый точный источник порога.
+		if (cr != null && cr.FreshnessHours > 0)
+		{
+			return cr.FreshnessHours;
+		}
 		if (source != null)
 		{
 			// Явно заданный порог источника: «это задание недельное».
@@ -52,9 +58,9 @@ public static class Freshness
 	}
 
 	/// <summary>Порог с запасом на «опоздание на час». 0% — ровно порог.</summary>
-	public static int EffectiveHours(Policy policy, Source source)
+	public static int EffectiveHours(Policy policy, Source source, CollectResult cr = null)
 	{
-		int hours = ThresholdHours(policy, source);
+		int hours = ThresholdHours(policy, source, cr);
 		if (policy == null || policy.FreshnessTolerancePercent <= 0)
 		{
 			return hours;
@@ -80,13 +86,26 @@ public static class Freshness
 	public static string FailMessage(string collectorMessage, double ageHours, int thresholdHours)
 	{
 		string reason = "устарел: " + AgeText(ageHours) + " (порог " + thresholdHours + " ч)";
-		// Текст коллектора оставляем, только если он говорит о другом —
-		// «ошибка: ...», «каталог недоступен» и т. п.
-		if (string.IsNullOrEmpty(collectorMessage) ||
-			collectorMessage.IndexOf("назад", StringComparison.Ordinal) >= 0)
+		string extra = (collectorMessage ?? "").Trim();
+		if (extra.Length == 0 || extra.IndexOf("назад", StringComparison.Ordinal) >= 0)
 		{
 			return reason;
 		}
-		return reason + " | " + collectorMessage;
+		// «| успешно» рядом с FAIL только путает: последний запуск прошёл,
+		// вопрос в расписании. Говорим об этом прямо и подсказываем, что делать.
+		if (IsSuccessText(extra))
+		{
+			return reason + ". Последний запуск успешен — если задание делается реже, " +
+				"укажите у источника «Ожидаемое обновление, ч»";
+		}
+		return reason + " | " + extra;
+	}
+
+	private static bool IsSuccessText(string text)
+	{
+		string t = text.ToLowerInvariant();
+		return t.IndexOf("успешн", StringComparison.Ordinal) >= 0 ||
+			t.IndexOf("выполняется сейчас", StringComparison.Ordinal) >= 0 ||
+			t == "ok" || t.IndexOf("работает", StringComparison.Ordinal) >= 0;
 	}
 }
