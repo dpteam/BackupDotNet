@@ -29,8 +29,35 @@ public class Company
 
 	public string FilePath = "";
 
-	public static Company FromJson(Dictionary<string, object> root, string filePath)
+	/// <summary>
+	/// Копия компании с другим набором источников.
+	///
+	/// Нужна планировщику: ему требуется «срез» источников, у которых истёк
+	/// интервал, но менять живой объект конфигурации нельзя. Раньше там было
+	/// <c>Company copy = c; copy.Sources = dueSources;</c> — это не копия, а
+	/// тот же объект, поэтому после первого же тика в компании оставались
+	/// только источники с коротким интервалом, а остальные исчезали из
+	/// конфигурации до перезагрузки.
+	/// </summary>
+	public Company CloneWithSources(List<Source> sources)
 	{
+		Company c = new Company();
+		c.Id = Id;
+		c.Name = Name;
+		c.ShortName = ShortName;
+		c.Tags = Tags;
+		c.Timezone = Timezone;
+		c.Enabled = Enabled;
+		c.Contacts = Contacts;
+		c.Policy = Policy;
+		c.Zabbix = Zabbix;
+		c.RemoteAgent = RemoteAgent;
+		c.FilePath = FilePath;
+		c.Sources = sources;
+		return c;
+	}
+
+	public static Company FromJson(Dictionary<string, object> root, string filePath)	{
 		Company c = new Company();
 		c.FilePath = filePath;
 		c.Id = Json.GetStr(root, "id", "");

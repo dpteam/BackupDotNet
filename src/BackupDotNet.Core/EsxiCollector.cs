@@ -75,6 +75,7 @@ public class EsxiCollector : ICollector
 				CollectResult r = Make(company, source, jobPrefix + ": " + vm.Name);
 				r.Target = vm.Name;
 				r.Details = VmDetails(vm);
+				MarkInventory(r, "vm");
 				List<string> problems = new List<string>();
 				List<string> warnings = new List<string>();
 				bool mustRun = expected.Contains(vm.Name);
@@ -156,6 +157,7 @@ public class EsxiCollector : ICollector
 					d["state"] = "missing";
 					d["missing"] = true;
 					r2.Details = d;
+					MarkInventory(r2, "vm");
 					r2.Fail("ВМ не найдена (ожидалась в списке работающих)");
 					list.Add(r2);
 				}
@@ -167,6 +169,7 @@ public class EsxiCollector : ICollector
 					CollectResult r3 = Make(company, source, jobPrefix + " хранилище: " + ds.Name);
 					r3.Target = ds.Name;
 					r3.Details = DsDetails(ds);
+					MarkInventory(r3, "datastore");
 					List<string> problems2 = new List<string>();
 					List<string> warnings2 = new List<string>();
 					if (!ds.Accessible)
@@ -243,6 +246,7 @@ public class EsxiCollector : ICollector
 			r.Target = dev.Id;
 			EsxiSmart.SmartData sd = EsxiSmart.ReadSmart(host, sshPort, user, password, dev.Id, dataDir, Math.Max(20, timeoutSec));
 			Dictionary<string, object> d = Json.Obj();
+			d["role"] = "disk";
 			d["device"] = dev.Id;
 			if (dev.Model.Length > 0)
 			{
@@ -379,6 +383,30 @@ public class EsxiCollector : ICollector
 		return r;
 	}
 
+	/// <summary>
+	/// Помечает результат как информацию об инфраструктуре (ВМ, хранилище, хост),
+	/// а не как проверку. Такие строки не должны выглядеть заданиями в списках:
+	/// раньше «ESXi хранилище: ds1» висело в заданиях со статусом WARN.
+	/// </summary>
+	private static void MarkInventory(CollectResult r, string role)
+	{
+		r.IsInventory = true;
+		if (string.IsNullOrEmpty(role))
+		{
+			return;
+		}
+		Dictionary<string, object> d = r.Details;
+		if (d == null)
+		{
+			d = Json.Obj();
+			r.Details = d;
+		}
+		if (string.IsNullOrEmpty(Json.GetStr(d, "role", "")))
+		{
+			d["role"] = role;
+		}
+	}
+
 	private static string Join(string a, string b)
 	{
 		if (a.Length == 0)
@@ -464,6 +492,7 @@ public class EsxiCollector : ICollector
 		d["vms"] = conn.Vms.Count;
 		d["datastores"] = conn.Datastores.Count;
 		res.Details = d;
+		MarkInventory(res, "host");
 		List<string> problems = new List<string>();
 		List<string> warnings = new List<string>();
 		if (h.ConnectionState.Length > 0 && h.ConnectionState != "connected")

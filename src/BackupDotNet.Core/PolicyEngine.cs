@@ -22,6 +22,8 @@ public static class PolicyEngine
 		run.Target = cr.Target;
 		run.Message = cr.Message;
 		run.Details = cr.Details;
+		run.IsHealth = cr.IsHealth;
+		run.IsInventory = cr.IsInventory;
 		int prevFailures = prev?.ConsecutiveFailures ?? 0;
 		int failCount = ((cr.SessionFailures > 0) ? cr.SessionFailures : (prevFailures + 1));
 		List<Check> checks = run.Checks;
@@ -126,21 +128,16 @@ public static class PolicyEngine
 		}
 		DateTime lastUtc = ToUtc(cr.LastSuccess.Value);
 		double ageHours = (DateTime.UtcNow - lastUtc).TotalHours;
-		bool fresh = ageHours <= (double)p.FreshnessHours;
-		checks.Add(new Check("freshness", fresh, $"{ageHours:0.#} ч назад (порог {p.FreshnessHours} ч)"));
+		// Порог берём у источника, если он его задал: недельное задание не
+		// должно падать в FAIL от суточного порога компании.
+		int threshold = Freshness.EffectiveHours(p, source);
+		bool fresh = ageHours <= (double)threshold;
+		checks.Add(new Check("freshness", fresh, $"{ageHours:0.#} ч назад (порог {threshold} ч)"));
 		if (!fresh)
 		{
 			run.Status = BackupStatus.Fail;
 			run.ConsecutiveFailures = failCount;
-			string ageText = ((ageHours >= 48.0) ? $"{ageHours / 24.0:0} дн назад" : $"{ageHours:0.#} ч назад");
-			if (string.IsNullOrEmpty(run.Message))
-			{
-				run.Message = "последний успешный бэкап " + ageText;
-			}
-			else
-			{
-				run.Message = run.Message + " | последний успех: " + ageText;
-			}
+			run.Message = Freshness.FailMessage(cr.Message, ageHours, threshold);
 			return run;
 		}
 		BackupStatus status = BackupStatus.Ok;

@@ -37,6 +37,14 @@ public class CollectResult
 
 	public bool IsHealth;
 
+	/// <summary>
+	/// Это информация о том, «что у меня есть» (ВМ, хранилище, хост), а не
+	/// проверка «всё ли хорошо». Такие строки не показываются в списке заданий
+	/// и не участвуют в подсчёте статусов — иначе «ESXi хранилище: ds» выглядит
+	/// заданием, а счётчик ошибок растёт от информационных строк.
+	/// </summary>
+	public bool IsInventory;
+
 	public bool NoData;
 
 	public Dictionary<string, object> Details = new Dictionary<string, object>();
@@ -63,6 +71,7 @@ public class CollectResult
 		d["slow"] = Slow;
 		d["noData"] = NoData;
 		d["isHealth"] = IsHealth;
+		d["isInventory"] = IsInventory;
 		d["isUptime"] = IsUptime;
 		d["sessionFailures"] = SessionFailures;
 		d["responseMs"] = ResponseMs;
@@ -99,6 +108,7 @@ public class CollectResult
 		r.Slow = Json.Bool(Json.Get(d, "slow"));
 		r.NoData = Json.Bool(Json.Get(d, "noData"));
 		r.IsHealth = Json.Bool(Json.Get(d, "isHealth"));
+		r.IsInventory = Json.Bool(Json.Get(d, "isInventory"));
 		r.IsUptime = Json.Bool(Json.Get(d, "isUptime"));
 		r.SessionFailures = Json.Int(Json.Get(d, "sessionFailures"));
 		r.ResponseMs = Json.Long(Json.Get(d, "responseMs"));

@@ -175,6 +175,20 @@ public static class CompanyValidator
 		{
 			Warn(res, "policy.freshnessHoursWeekly", "недельная свежесть меньше суточной — проверьте значения");
 		}
+		string mode = Json.Str(Json.Get(policy, "freshnessMode"));
+		if (mode.Length == 0)
+		{
+			mode = "auto";
+		}
+		if (mode != "auto" && mode != "daily" && mode != "weekly")
+		{
+			Error(res, "policy.freshnessMode", "режим свежести: auto, daily или weekly");
+		}
+		int tolerance = Json.Int(Json.Get(policy, "freshnessTolerancePercent"), 0);
+		if (tolerance < 0 || tolerance > 100)
+		{
+			Error(res, "policy.freshnessTolerancePercent", "запас к порогу — от 0 до 100 %");
+		}
 		int minSize = Json.Int(Json.Get(policy, "minSizeMb"), 0);
 		if (minSize < 0)
 		{

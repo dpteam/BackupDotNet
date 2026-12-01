@@ -302,6 +302,9 @@ public class MikroTikCollector : ICollector
 	private static Dictionary<string, object> BuildDetails(MtInfo info)
 	{
 		Dictionary<string, object> d = Json.Obj();
+		// Роутер — это проверка железа, а не «ВМ». Роль нужна, чтобы страница
+		// железа не показывала его в группе виртуальных машин.
+		d["role"] = "router";
 		d["version"] = info.Version;
 		d["transport"] = info.Transport;
 		if (info.BoardName.Length > 0)

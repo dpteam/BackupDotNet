@@ -1748,15 +1748,21 @@
       var html = '';
 
       // задания
-      html += '<div class="card"><div class="card-head"><i class="fas fa-tasks"></i> Задания</div><div class="card-body" style="padding:0">';
-      if (!c.jobs.length) {
+      // Задания — только проверки. Информация (ВМ, хранилища, хост) живёт
+      // в своих карточках, иначе «ESXi хранилище: ds1» выглядит заданием.
+      var jobRows = c.jobs.filter(function (j) { return !j.inventory; });
+      html += '<div class="card"><div class="card-head"><i class="fas fa-tasks"></i> Задания' +
+        (c.jobs.length !== jobRows.length ? '<span class="spacer"></span><span class="muted" style="font-size:11px">' +
+          (c.jobs.length - jobRows.length) + ' строк — информация, не проверки</span>' : '') +
+        '</div><div class="card-body" style="padding:0">';
+      if (!jobRows.length) {
         html += '<div style="padding:16px" class="muted">Проверок ещё не было.</div>';
       } else {
         html += '<div class="table-wrap"><table class="journal-table"><thead><tr>' +
           '<th>Задание</th><th>Тип</th><th>Статус</th><th>Последний успех</th>' +
           '<th>Возраст</th><th>Размер</th><th>Длит.</th><th>Провалов</th><th>Сообщение</th>' +
           '</tr></thead><tbody>';
-        c.jobs.forEach(function (j) {
+        jobRows.forEach(function (j) {
           html += '<tr>' +
             '<td><b>' + esc(j.job) + '</b></td>' +
             '<td class="muted">' + esc(j.kind) + '</td>' +
@@ -1850,11 +1856,13 @@
   }
 
   function renderCompanyHardware(c, box) {
-    // ВМ ESXi показываем во вкладке «ВМ», а не здесь
+    // ВМ и хранилища — информация об инфраструктуре, им место во вкладке «ВМ».
+    // Здесь только проверки железа: датчики, диски, RAID, роутер, хост ESXi.
     var hw = (c.jobs || []).filter(function (j) {
-      if (!HW_KINDS[j.kind]) return false;
       if (j.kind === 'esxi' && j.details && j.details.role === 'vm') return false;
-      return true;
+      if (j.kind === 'esxi' && j.details && j.details.role === 'datastore') return false;
+      if (j.inventory && j.details && j.details.role !== 'host') return false;
+      return HW_KINDS[j.kind] || j.health;
     });
 
     var html = '<div class="card">' +
@@ -2649,7 +2657,7 @@
   function renderCompanyVms(c, box) {
     var vms = (c.jobs || []).filter(function (j) {
       if (j.kind === 'hyperv') return true;
-      if (j.kind === 'esxi' && j.details && j.details.role === 'vm') return true;
+      if (j.details && j.details.role === 'vm') return true;
       return false;
     });
 
@@ -2659,8 +2667,18 @@
       '</div>';
 
     if (!vms.length) {
+      // Различаем «источника нет» и «источник есть, но данных ещё нет»:
+      // во втором случае совет «добавьте источник» только путает.
+      var vmSources = (c.sources || []).filter(function (s) {
+        return s.type === 'hyperv' || s.type === 'esxi';
+      });
       html += '<div class="card-body"><p class="muted" style="margin:0">' +
-        'Проверок ВМ нет. Добавьте источник типа <code>hyperv</code> или <code>esxi</code> в форме компании.</p></div>';
+        (vmSources.length
+          ? 'Источники ВМ настроены (' + vmSources.map(function (s) { return esc(s.jobName || s.id); }).join(', ') +
+            '), но данных ещё нет. Первый опрос обычно занимает до минуты; если пусто и дальше — ' +
+            'нажмите «Проверить» у источника и посмотрите сообщение.'
+          : 'Проверок ВМ нет. Добавьте источник типа <code>hyperv</code> или <code>esxi</code> в форме компании.') +
+        '</p></div>';
     } else {
       // порядок: сначала проблемы, потом работающие, потом остальные
       var order = { FAIL: 0, WARN: 1, NODATA: 2, OK: 3, SKIP: 4 };
@@ -6994,9 +7012,24 @@
     f.remoteAgent = raw.remoteAgent || '';
     f.contacts = (raw.contacts && raw.contacts.length) ? raw.contacts : [{ role: 'admin', name: '', phone: '', email: '' }];
     f.sources = (raw.sources && raw.sources.length) ? raw.sources : [emptySource('veeam-rest')];
+    // Лечим старое наследие: имя задания переносилось при смене типа, и
+    // MikroTik оставался с подписью «ВМ». Если имя совпадает с умолчанием
+    // ДРУГОГО типа, возвращаем умолчание своего — видно до сохранения.
+    f.sources.forEach(function (s) {
+      if (!s || !s.type) return;
+      var own = (emptySource(s.type).jobName) || '';
+      if (!s.jobName || s.jobName === own) return;
+      var foreign = SOURCE_TYPES.some(function (t) {
+        return t.id !== s.type && (emptySource(t.id).jobName) === s.jobName;
+      });
+      if (foreign) s.jobName = own;
+    });
     if (raw.policy) {
       f.policy = {
         freshnessHours: raw.policy.freshnessHours || 26,
+        freshnessHoursWeekly: raw.policy.freshnessHoursWeekly || 192,
+        freshnessMode: raw.policy.freshnessMode || 'auto',
+        freshnessTolerancePercent: raw.policy.freshnessTolerancePercent || 0,
         minSizeMb: raw.policy.minSizeMb || 0,
         consecutiveFailuresToFail: raw.policy.consecutiveFailuresToFail || 2,
         maxSizeDropPercent: raw.policy.maxSizeDropPercent || 0
@@ -7210,6 +7243,17 @@
     html += '<div class="card"><div class="card-head"><i class="fas fa-shield-alt"></i> Правила оценки</div><div class="card-body">';
     html += '<div class="form-grid">';
     html += input('Свежесть, часов', 'policy.freshnessHours', f.policy.freshnessHours, 'number', 'бэкап старше → FAIL');
+    // У задания может быть своя частота: суточная копия и недельная требуют
+    // разных ожиданий. Режим действует только на те источники, у которых
+    // не задан свой порог («Ожидаемое обновление, ч»).
+    html += '<label class="fld"><span>Режим свежести</span><select data-f="policy.freshnessMode">' +
+      [['auto', 'по источнику, иначе суточный'],
+       ['daily', 'суточный'],
+       ['weekly', 'недельный']].map(function (o) {
+        return '<option value="' + o[0] + '"' +
+          ((f.policy.freshnessMode || 'auto') === o[0] ? ' selected' : '') + '>' +
+          o[1] + '</option>';
+      }).join('') + '</select><small>недельный — для копий раз в неделю</small></label>';
     html += input('Мин. размер, МБ', 'policy.minSizeMb', f.policy.minSizeMb, 'number', '0 = не проверять');
     html += input('Провалов до FAIL', 'policy.consecutiveFailuresToFail', f.policy.consecutiveFailuresToFail, 'number');
     html += input('Падение размера, %', 'policy.maxSizeDropPercent', f.policy.maxSizeDropPercent, 'number', '0 = не проверять');
@@ -7276,7 +7320,7 @@
     $$('[data-src-type]').forEach(function (sel) {
       sel.addEventListener('change', function () {
         var i = parseInt(sel.getAttribute('data-src-type'), 10);
-        var cur = collectForm();
+        var cur = collectFormKeepingSecrets(f);
         cur._isNew = f._isNew; cur._origId = f._origId;
 
         var old = cur.sources[i] || {};
@@ -7284,7 +7328,11 @@
 
         // переносим общие поля
         if (old.id) fresh.id = old.id;
-        if (old.jobName) fresh.jobName = old.jobName;
+        // Имя задания переносим только если человек его сам переименовал.
+        // Иначе источник, созданный переключением типа с «ВМ Hyper-V» на
+        // MikroTik, навсегда оставался с подписью «ВМ».
+        var oldDefault = (emptySource(old.type || '').jobName) || '';
+        if (old.jobName && old.jobName !== oldDefault) fresh.jobName = old.jobName;
         fresh.enabled = old.enabled !== false;
         if (old.intervalMinutes) fresh.intervalMinutes = old.intervalMinutes;
         if (old.comment) fresh.comment = old.comment;
@@ -7297,7 +7345,7 @@
     $$('[data-remove-source]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var i = parseInt(btn.getAttribute('data-remove-source'), 10);
-        var cur = collectForm();
+        var cur = collectFormKeepingSecrets(f);
         cur.sources.splice(i, 1);
         if (!cur.sources.length) cur.sources.push(emptySource('veeam-rest'));
         cur._isNew = f._isNew; cur._origId = f._origId;
@@ -7718,7 +7766,7 @@
     built.source.id = id;
     built.source._jobList = null;
 
-    var cur = collectForm();
+    var cur = collectFormKeepingSecrets(f);
     cur.sources.push(built.source);
     cur._isNew = f._isNew;
     cur._origId = f._origId;
@@ -7727,6 +7775,7 @@
 
     closeWizard();
     renderForm(cur);
+    restoreSecretInputs(cur);
     toast('Источник добавлен — не забудьте сохранить', 'ok');
   }
 
@@ -7737,6 +7786,15 @@
     // (смена типа, проверка, добавление) идентификатор терялся, и два
     // источника одного типа начинали перезаписывать друг друга.
     h += '<input type="hidden" data-f="src.' + idx + '.id" value="' + esc(src.id || '') + '">';
+
+    // Ключи секретов — тоже скрытыми полями. Без них форма отправляла
+    // источник без passwordSecret, и сервер искал секрет по НОВОМУ ключу
+    // (veeam.<компания>.2 для второго Veeam). Такого ключа ещё нет, поэтому
+    // секрет молча удалялся, а коллектор писал «не найден секрет «»».
+    h += '<input type="hidden" data-f="src.' + idx + '.passwordSecret" value="' +
+      esc(src.passwordSecretKey || src.passwordSecret || '') + '">';
+    h += '<input type="hidden" data-f="src.' + idx + '.sshPasswordSecret" value="' +
+      esc(src.sshPasswordSecret || '') + '">';
     // тип источника — выпадающий список (можно менять после создания)
     h += '<div class="src-head">' +
       '<select class="src-type" data-src-type="' + idx + '">' +
@@ -8081,6 +8139,10 @@
 
     } else if (src.type === 'iperius-ftp') {
       var ftp = src.ftp || {};
+      // Ключ секрета FTP — скрытым полем, по той же причине, что и у Veeam:
+      // иначе второй FTP-источник сохранялся без ключа и без пароля.
+      h += '<input type="hidden" data-f="src.' + idx + '.ftp.passwordSecret" value="' +
+        esc(ftp.passwordSecretKey || ftp.passwordSecret || '') + '">';
       h += input('Имя задания', 'src.' + idx + '.jobName', src.jobName);
       h += input('FTP-хост', 'src.' + idx + '.ftp.host', ftp.host);
       h += input('Порт', 'src.' + idx + '.ftp.port', ftp.port || 21, 'number');
@@ -8113,6 +8175,10 @@
         h += input('Макс. возраст, ч', 'src.' + idx + '.maxAgeHours', src.maxAgeHours || 26, 'number');
       }
       h += '</div>';
+      // Ожидаемое обновление: у недельного задания свой порог, иначе оно
+      // висит в FAIL шесть дней из семи при суточной политике компании.
+      h += input('Ожидаемое обновление, ч', 'src.' + idx + '.freshnessHours',
+        src.freshnessHours || 0, 'number', '0 = как в правилах компании; 168 = раз в неделю');
     }
 
     h += '</div>';
@@ -8129,6 +8195,11 @@
       if (path === 'tags') { f.tags = val.split(',').map(function (s) { return s.trim(); }).filter(Boolean); return; }
       if (path === 'enabled') { f.enabled = el.checked; return; }
       if (path.indexOf('contact.') === 0) { f.contacts[0][path.substring(8)] = val; return; }
+      if (path === 'policy.freshnessMode') {
+        f.policy = f.policy || {};
+        f.policy.freshnessMode = val;
+        return;
+      }
       if (path.indexOf('policy.') === 0) {
         f.policy = f.policy || {};
         f.policy[path.substring(7)] = parseInt(val, 10) || 0;
@@ -8237,11 +8308,70 @@
     });
 
     f.timezone = 'Europe/Moscow';
-    f.policy = f.policy || { freshnessHours: 26, minSizeMb: 0, consecutiveFailuresToFail: 2, maxSizeDropPercent: 0 };
+    f.policy = f.policy || { freshnessHours: 26, freshnessMode: 'auto', minSizeMb: 0, consecutiveFailuresToFail: 2, maxSizeDropPercent: 0 };
     f.zabbix = f.zabbix || { enabled: true };
     f.zabbix.enabled = true;
 
     return f;
+  }
+
+  /**
+   * Возвращает в поля паролей то, что человек уже набрал, но не сохранил.
+   *
+   * Зачем: renderForm() перерисовывает блоки источников, а поля паролей всегда
+   * рендерятся пустыми (чтобы не показывать сохранённый пароль). Без возврата
+   * значений «Добавить источник» и «Проверить подключение» молча стирали
+   * набранный пароль, и сохранение записывало источник без секрета.
+   */
+  function restoreSecretInputs(f) {
+    (f.sources || []).forEach(function (src, i) {
+      var vals = {
+        'password': src.password,
+        'sshPassword': src.sshPassword,
+        'ftp.password': src.ftp && src.ftp.password
+      };
+      Object.keys(vals).forEach(function (k) {
+        if (!vals[k]) return;
+        var el = document.querySelector('[data-f="src.' + i + '.' + k + '"]');
+        if (el) el.value = vals[k];
+      });
+    });
+  }
+
+  /**
+   * collectForm() + перенос паролей, которые человек набрал, но не сохранил.
+   *
+   * collectForm() читает только DOM, а поля паролей в DOM пустые. Поэтому
+   * любая перерисовка формы (удаление соседнего источника, смена типа,
+   * проверка подключения) стирала набранные пароли у ВСЕХ источников —
+   * и следующее сохранение записывало их без секретов. Здесь значения
+   * переносятся из предыдущего состояния формы по id источника.
+   */
+  function collectFormKeepingSecrets(f) {
+    var cur = collectForm();
+    var prev = {};
+    var prevList = (f && f.sources) || [];
+    prevList.forEach(function (s) { if (s && s.id) prev[s.id] = s; });
+
+    cur.sources.forEach(function (s, i) {
+      var old = prev[s.id] || prevList[i];
+      if (!old) return;
+      if (!s.password && old.password) s.password = old.password;
+      if (!s.sshPassword && old.sshPassword) s.sshPassword = old.sshPassword;
+      if (old.ftp) {
+        s.ftp = s.ftp || {};
+        if (!s.ftp.password && old.ftp.password) s.ftp.password = old.ftp.password;
+        if (!s.ftp.passwordSecret && old.ftp.passwordSecret) s.ftp.passwordSecret = old.ftp.passwordSecret;
+      }
+      if (!s.passwordSecret && old.passwordSecret) s.passwordSecret = old.passwordSecret;
+      if (!s.sshPasswordSecret && old.sshPasswordSecret) s.sshPasswordSecret = old.sshPasswordSecret;
+      if (!s.hasPassword && old.hasPassword) s.hasPassword = old.hasPassword;
+      if (!s.hasSshPassword && old.hasSshPassword) s.hasSshPassword = old.hasSshPassword;
+      if (!s._jobList && old._jobList) s._jobList = old._jobList;
+      if (!s._testResult && old._testResult) s._testResult = old._testResult;
+    });
+
+    return cur;
   }
 
   function saveCompany(f) {
@@ -8270,14 +8400,18 @@
     var btn = $('[data-test-source="' + idx + '"]', block);
     if (!out) return;
 
-    var cur = collectForm();
+    var cur = collectFormKeepingSecrets(f);
     var src = cur.sources[idx];
     if (!src) return;
 
-    // При правке поле пароля пустое — берём сохранённый по ключу.
-    var old = (f.sources || [])[idx];
-    if (!src.password && old && old.passwordSecretKey) {
-      src.passwordSecretKey = old.passwordSecretKey;
+    // При правке поле пароля пустое — берём сохранённый по ключу. Ключ теперь
+    // приходит скрытым полем (passwordSecret), а passwordSecretKey — старый
+    // путь, оставляем как запасной.
+    if (!src.password && !src.passwordSecret) {
+      var old = (f.sources || [])[idx];
+      if (old && (old.passwordSecretKey || old.passwordSecret)) {
+        src.passwordSecret = old.passwordSecretKey || old.passwordSecret;
+      }
     }
 
     if (btn) btn.disabled = true;
@@ -8351,13 +8485,14 @@
       out.className = 'test-result good';
 
       // показать чекбоксы заданий, сохранив введённые значения
-      var cur = collectForm();
+      var cur = collectFormKeepingSecrets(f);
       cur.sources[idx]._jobList = res.jobs || [];
       cur.sources[idx].password = pwd;              // не теряем введённый пароль
       cur.sources[idx].hasPassword = !!pwd;
       cur.sources[idx]._testResult = (res.server || 'OK') + ' · заданий: ' + (res.jobs || []).length;
       cur._isNew = f._isNew; cur._origId = f._origId;
       renderForm(cur);
+      restoreSecretInputs(cur);
     }).catch(function (err) {
       out.textContent = ' ' + err.message;
       out.className = 'test-result bad';

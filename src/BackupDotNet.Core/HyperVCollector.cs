@@ -210,6 +210,7 @@ public class HyperVCollector : ICollector
 				CollectResult r2 = Make(company, source, jobPrefix + ": " + name);
 				r2.Target = name;
 				Dictionary<string, object> d = Json.Obj();
+				d["role"] = "vm";
 				d["state"] = "missing";
 				d["missing"] = true;
 				r2.Details = d;
@@ -229,6 +230,9 @@ public class HyperVCollector : ICollector
 		r.Kind = "hyperv";
 		r.Job = job;
 		r.IsHealth = true;
+		// ВМ — это информация об инфраструктуре: строка не должна выглядеть
+		// заданием в списках, иначе «ВМ: SRV01» смешивается с проверками.
+		r.IsInventory = true;
 		r.Reachable = true;
 		return r;
 	}
@@ -250,6 +254,7 @@ public class HyperVCollector : ICollector
 	private static Dictionary<string, object> BuildDetails(VmInfo vm)
 	{
 		Dictionary<string, object> d = Json.Obj();
+		d["role"] = "vm";
 		d["state"] = vm.State;
 		d["stateCode"] = vm.StateCode;
 		if (vm.CpuCount > 0)

@@ -812,6 +812,12 @@ public class ApiHandler
 					byCompany[s.CompanyId] = list;
 				}
 				list.Add(s);
+				// Информация (ВМ, хранилища, хост) не проверка: не должна
+				// раздувать счётчики статусов на обзоре.
+				if (s.IsInventory)
+				{
+					continue;
+				}
 				switch (s.Status)
 				{
 				case BackupStatus.Ok:
@@ -3431,7 +3437,6 @@ public class ApiHandler
 				continue;
 			}
 			Dictionary<string, List<CollectResult>> bySource = new Dictionary<string, List<CollectResult>>(StringComparer.OrdinalIgnoreCase);
-			HashSet<string> reportedJobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			foreach (Dictionary<string, object> d2 in kv.Value)
 			{
 				CollectResult cr = CollectResult.FromJson(d2);
@@ -3460,9 +3465,16 @@ public class ApiHandler
 				{
 					_scheduler.Ingest(company, source, src.Value);
 					accepted += src.Value.Count;
+					// Чистим состояние только внутри этого источника: соседние
+					// могли просто не попасть в отчёт, и их данные терять нельзя.
+					HashSet<string> reportedJobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 					foreach (CollectResult cr2 in src.Value)
 					{
 						reportedJobs.Add(cr2.Job);
+					}
+					if (reportedJobs.Count > 0)
+					{
+						_store.PruneJobs(company.Id, source.Id, reportedJobs);
 					}
 				}
 				catch (Exception ex)
@@ -3470,10 +3482,6 @@ public class ApiHandler
 					errors.Add(kv.Key + "/" + src.Key + ": " + ex.Message);
 					Log.Error("Приём от агента " + agent.Id, ex);
 				}
-			}
-			if (reportedJobs.Count > 0)
-			{
-				_store.PruneJobs(company.Id, reportedJobs);
 			}
 		}
 		_agents.Touch(agent.Id, ClientIp(ctx), version, (errors.Count > 0) ? string.Join("; ", errors.ToArray()) : "");
@@ -4182,11 +4190,16 @@ public class ApiHandler
 			return;
 		}
 
-		// Пароль из формы, иначе — сохранённый.
+		// Пароль из формы, иначе — сохранённый. Ключ приходит либо как
+		// passwordSecretKey (форма), либо как passwordSecret (JSON компании).
 		string password = Json.GetStr(srcDict, "password", "");
 		if (password.Length == 0)
 		{
 			string secretKey = Json.GetStr(srcDict, "passwordSecretKey", "");
+			if (secretKey.Length == 0)
+			{
+				secretKey = Json.GetStr(srcDict, "passwordSecret", "");
+			}
 			if (secretKey.Length > 0)
 			{
 				password = _config.Secret(secretKey);
@@ -4468,6 +4481,14 @@ public class ApiHandler
 		if (interval > 0)
 		{
 			ns["intervalMinutes"] = interval;
+		}
+		// Свой порог свежести у источника: недельное задание не должно
+		// падать в FAIL от суточного порога компании. Общее для всех типов,
+		// поэтому переносим до switch — иначе поле молча теряется.
+		int fresh = Json.Int(Json.Get(src, "freshnessHours"), 0);
+		if (fresh > 0)
+		{
+			ns["freshnessHours"] = fresh;
 		}
 		switch (type)
 		{
@@ -4971,7 +4992,14 @@ public class ApiHandler
 			case "veeam-rest":
 			{
 				veeamIdx++;
-				string key3 = ((veeamIdx == 1) ? ("veeam." + companyId) : ("veeam." + companyId + "." + veeamIdx));
+				// Ключ первого источника оставляем историческим (veeam.<компания>),
+				// остальные привязываем к id источника, а не к позиции в списке:
+				// позиция меняется при удалении источника, и секрет «переезжает»
+				// на чужой сервер — с ним потом не войти, а причина не видна.
+				string srcId = Json.GetStr(src, "id", "").Trim();
+				string key3 = ((veeamIdx == 1)
+					? ("veeam." + companyId)
+					: ("veeam." + companyId + "." + (srcId.Length > 0 ? Slugify(srcId) : veeamIdx.ToString(CultureInfo.InvariantCulture))));
 				ApplySecret(src, "password", "passwordSecret", key3, existingKeys, warnings, "Veeam: пароль не задан — проверка не заработает");
 				break;
 			}
@@ -4981,7 +5009,10 @@ public class ApiHandler
 				Dictionary<string, object> ftp = Json.AsObject(Json.Get(src, "ftp"));
 				if (ftp.Count != 0)
 				{
-					string key2 = ((ftpIdx == 1) ? ("ftp." + companyId) : ("ftp." + companyId + "." + ftpIdx));
+					string ftpSrcId = Json.GetStr(src, "id", "").Trim();
+					string key2 = ((ftpIdx == 1)
+						? ("ftp." + companyId)
+						: ("ftp." + companyId + "." + (ftpSrcId.Length > 0 ? Slugify(ftpSrcId) : ftpIdx.ToString(CultureInfo.InvariantCulture))));
 					ApplySecret(ftp, "password", "passwordSecret", key2, existingKeys, warnings, "FTP: пароль не задан");
 				}
 				break;

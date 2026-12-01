@@ -38,6 +38,10 @@ public class BackupRun
 
 	public bool IsUptime;
 
+	public bool IsHealth;
+
+	public bool IsInventory;
+
 	public List<Check> Checks = new List<Check>();
 
 	public Dictionary<string, object> Details = new Dictionary<string, object>();
@@ -66,6 +70,14 @@ public class BackupRun
 		if (IsUptime)
 		{
 			d["uptime"] = true;
+		}
+		if (IsHealth)
+		{
+			d["health"] = true;
+		}
+		if (IsInventory)
+		{
+			d["inventory"] = true;
 		}
 		List<object> checks = new List<object>();
 		foreach (Check c in Checks)
@@ -105,6 +117,8 @@ public class BackupRun
 		r.ConsecutiveFailures = Json.Int(Json.Get(d, "failures"));
 		r.ResponseMs = Json.Long(Json.Get(d, "responseMs"));
 		r.IsUptime = Json.Bool(Json.Get(d, "uptime"));
+		r.IsHealth = Json.Bool(Json.Get(d, "health"));
+		r.IsInventory = Json.Bool(Json.Get(d, "inventory"));
 		foreach (object o in Json.AsArray(Json.Get(d, "checks")))
 		{
 			Dictionary<string, object> cd = Json.AsObject(o);

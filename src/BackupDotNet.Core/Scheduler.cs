@@ -219,9 +219,10 @@ public class Scheduler
 			}
 			if (dueSources.Count > 0)
 			{
-				Company copy = c;
-				copy.Sources = dueSources;
-				result.Add(copy);
+				// Именно копия: менять живой объект конфигурации нельзя, иначе
+				// после тика в компании остаются только источники с истёкшим
+				// интервалом, и остальные больше никогда не запускаются.
+				result.Add(c.CloneWithSources(dueSources));
 			}
 		}
 		return result;
@@ -267,19 +268,25 @@ public class Scheduler
 				Log.Error("Ошибка выполнения проверки", ex);
 			}
 		});
+		// Чистим состояние по каждому источнику отдельно. Раньше чистилось
+		// по компании целиком, и после тика, где не все источники были due,
+		// у «не успевших» пропадали данные — страницы показывали «проверок нет».
 		foreach (Company c2 in companies)
 		{
-			List<string> jobs = new List<string>();
-			lock (_producedSync)
+			foreach (Source s2 in c2.Sources)
 			{
-				if (_produced.TryGetValue(c2.Id, out var set))
+				List<string> jobs = new List<string>();
+				lock (_producedSync)
 				{
-					jobs.AddRange(set);
+					if (_produced.TryGetValue(c2.Id + "|" + s2.Id, out var set))
+					{
+						jobs.AddRange(set);
+					}
 				}
-			}
-			if (jobs.Count > 0)
-			{
-				_store.PruneJobs(c2.Id, jobs);
+				if (jobs.Count > 0)
+				{
+					_store.PruneJobs(c2.Id, s2.Id, jobs);
+				}
 			}
 		}
 		DispatchNotifications();
@@ -355,14 +362,20 @@ public class Scheduler
 		}
 	}
 
-	private void Track(string companyId, string job)
+	/// <summary>
+	/// Запоминает задание, полученное в этом тике, в разрезе источника:
+	/// чистка состояния должна знать, чьи это строки, иначе она удаляет
+	/// данные соседних источников, которые просто не были due.
+	/// </summary>
+	private void Track(string companyId, string sourceId, string job)
 	{
 		lock (_producedSync)
 		{
-			if (!_produced.TryGetValue(companyId, out var set))
+			string key = companyId + "|" + sourceId;
+			if (!_produced.TryGetValue(key, out var set))
 			{
 				set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-				_produced[companyId] = set;
+				_produced[key] = set;
 			}
 			set.Add(job);
 		}
@@ -383,7 +396,7 @@ public class Scheduler
 			bad.Status = BackupStatus.NoData;
 			bad.Message = "неизвестный тип источника: " + source.Type;
 			_store.Record(bad);
-			Track(company.Id, bad.Job);
+			Track(company.Id, source.Id, bad.Job);
 			Log.Warn(company.Id + ": неизвестный тип источника " + source.Type);
 			return;
 		}
@@ -427,7 +440,7 @@ public class Scheduler
 
 			BackupRun run = PolicyEngine.Evaluate(company, source, cr, prev);
 			_store.Record(run);
-			Track(company.Id, run.Job);
+			Track(company.Id, source.Id, run.Job);
 
 			// Уведомление — только на смене состояния. Собираем здесь,
 			// отправляем после прогона (см. DispatchNotifications).

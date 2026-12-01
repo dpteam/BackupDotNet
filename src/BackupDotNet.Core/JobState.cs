@@ -15,6 +15,13 @@ public class JobState
 
 	public string Kind = "";
 
+	/// <summary>
+	/// Источник, который породил строку. Нужен чистке состояния: удалять
+	/// устаревшие задания можно только внутри источника, иначе у соседнего
+	/// источника, у которого просто не истёк интервал, пропадали данные.
+	/// </summary>
+	public string SourceId = "";
+
 	public BackupStatus Status = BackupStatus.NoData;
 
 	public DateTime? LastSuccess;
@@ -37,6 +44,16 @@ public class JobState
 
 	public bool IsUptime;
 
+	/// <summary>Это проверка здоровья железа (датчики, диски, RAID).</summary>
+	public bool IsHealth;
+
+	/// <summary>
+	/// Это информация о том, «что у меня есть» (ВМ, хранилища, хост),
+	/// а не проверка «всё ли хорошо». Такие строки не должны выглядеть
+	/// заданиями в списках и не должны считаться в статусах.
+	/// </summary>
+	public bool IsInventory;
+
 	public Dictionary<string, object> Details = new Dictionary<string, object>();
 
 	public Dictionary<string, object> ToJson()
@@ -46,6 +63,10 @@ public class JobState
 		d["companyName"] = CompanyName;
 		d["job"] = Job;
 		d["kind"] = Kind;
+		if (SourceId.Length > 0)
+		{
+			d["source"] = SourceId;
+		}
 		d["status"] = StatusNames.Of(Status);
 		d["lastSuccess"] = (LastSuccess.HasValue ? ((object)LastSuccess.Value) : null);
 		d["lastAttempt"] = (LastAttempt.HasValue ? ((object)LastAttempt.Value) : null);
@@ -62,6 +83,14 @@ public class JobState
 		if (IsUptime)
 		{
 			d["uptime"] = true;
+		}
+		if (IsHealth)
+		{
+			d["health"] = true;
+		}
+		if (IsInventory)
+		{
+			d["inventory"] = true;
 		}
 		if (Details.Count > 0)
 		{
@@ -90,6 +119,9 @@ public class JobState
 		s.Target = Json.GetStr(d, "target", "");
 		s.ResponseMs = Json.Long(Json.Get(d, "responseMs"));
 		s.IsUptime = Json.Bool(Json.Get(d, "uptime"));
+		s.IsHealth = Json.Bool(Json.Get(d, "health"));
+		s.IsInventory = Json.Bool(Json.Get(d, "inventory"));
+		s.SourceId = Json.GetStr(d, "source", "");
 		s.Details = Json.AsObject(Json.Get(d, "details"));
 		return s;
 	}

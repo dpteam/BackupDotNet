@@ -139,6 +139,7 @@ public class DataStore
 			}
 			st.CompanyName = run.CompanyName;
 			st.Kind = run.Kind;
+			st.SourceId = run.SourceId;
 			st.Status = run.Status;
 			st.LastSuccess = run.LastSuccess;
 			st.LastAttempt = run.LastAttempt;
@@ -150,6 +151,8 @@ public class DataStore
 			st.Target = run.Target;
 			st.ResponseMs = run.ResponseMs;
 			st.IsUptime = run.IsUptime;
+			st.IsHealth = run.IsHealth;
+			st.IsInventory = run.IsInventory;
 			st.Details = run.Details;
 			_state[key] = st;
 			AppendJournal(run);
@@ -480,6 +483,17 @@ public class DataStore
 
 	public int PruneJobs(string companyId, ICollection<string> knownJobs)
 	{
+		return PruneJobs(companyId, "", knownJobs);
+	}
+
+	/// <summary>
+	/// Удаляет устаревшие задания компании. Если задан <paramref name="sourceId"/>,
+	/// чистятся только строки этого источника: у соседнего источника мог просто
+	/// не истечь интервал проверки, и его данные удалять нельзя — иначе страницы
+	/// показывают «проверок нет», хотя источник настроен и работал.
+	/// </summary>
+	public int PruneJobs(string companyId, string sourceId, ICollection<string> knownJobs)
+	{
 		lock (_sync)
 		{
 			HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -490,7 +504,15 @@ public class DataStore
 			List<string> remove = new List<string>();
 			foreach (KeyValuePair<string, JobState> kv in _state)
 			{
-				if (string.Equals(kv.Value.CompanyId, companyId, StringComparison.OrdinalIgnoreCase) && !known.Contains(kv.Key))
+				if (!string.Equals(kv.Value.CompanyId, companyId, StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+				if (sourceId.Length > 0 && !string.Equals(kv.Value.SourceId, sourceId, StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+				if (!known.Contains(kv.Key))
 				{
 					remove.Add(kv.Key);
 				}
@@ -501,7 +523,7 @@ public class DataStore
 			}
 			if (remove.Count > 0)
 			{
-				Log.Info("Удалено устаревших заданий " + companyId + ": " + remove.Count);
+				Log.Info("Удалено устаревших заданий " + companyId + (sourceId.Length > 0 ? ("/" + sourceId) : "") + ": " + remove.Count);
 				SaveStateLocked();
 			}
 			return remove.Count;
