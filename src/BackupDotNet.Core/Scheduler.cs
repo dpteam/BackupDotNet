@@ -35,6 +35,11 @@ public class Scheduler
 
 	private readonly object _producedSync = new object();
 
+	/// <summary>Маркер версии: по правилам какой версии посчитаны статусы.</summary>
+	private string _versionMarkerPath = "";
+
+	private string _versionToMark = "";
+
 	private readonly object _runSync = new object();
 
 	/// <summary>
@@ -134,6 +139,7 @@ public class Scheduler
 	{
 		Log.Info("Планировщик запущен, тик " + _settings.TickSeconds + " с");
 		SleepInterruptible(3000);
+		CheckVersionAndRecheck();
 		while (!_stopping)
 		{
 			DateTime tickStart = DateTime.Now;
@@ -145,6 +151,7 @@ public class Scheduler
 					Log.Info("К проверке: " + due.Count + " источник(ов)");
 					RunCompanies(due);
 				}
+				MarkVersionChecked();
 				FlushZabbixQueue();
 				FlushNotifyQueue();
 				SendHeartbeatIfNeeded();
@@ -167,8 +174,65 @@ public class Scheduler
 		Log.Info("Планировщик остановлен");
 	}
 
-	private void SleepInterruptible(int ms)
+	/// <summary>
+	/// После обновления программы старые статусы посчитаны по прежним правилам:
+	/// то, что было FAIL из-за исправленного бага, должно стать OK, а не висеть
+	/// красным до следующего планового прогона. Поэтому при смене версии
+	/// сбрасываем расписание — все источники проверятся в ближайшем тике.
+	/// </summary>
+	private void CheckVersionAndRecheck()
 	{
+		_versionMarkerPath = Path.Combine(_settings.DataDir, "state", "checked-version.txt");
+		string current = Version;
+		string prev = "";
+		try
+		{
+			if (File.Exists(_versionMarkerPath))
+			{
+				prev = File.ReadAllText(_versionMarkerPath).Trim();
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Debug("Маркер версии: " + ex.Message);
+		}
+		if (string.Equals(prev, current, StringComparison.OrdinalIgnoreCase))
+		{
+			return;
+		}
+		Log.Info("Версия изменилась (" + (prev.Length > 0 ? prev : "нет данных") + " → " + current +
+			"): перепроверяю все источники, чтобы старые статусы обновились");
+		lock (_sync)
+		{
+			_nextRun.Clear();
+		}
+		_versionToMark = current;
+	}
+
+	/// <summary>
+	/// Запоминает версию, по правилам которой посчитаны текущие статусы.
+	/// Пишем после прогона: если он упадёт, перепроверка повторится при
+	/// следующем запуске, а не потеряется.
+	/// </summary>
+	private void MarkVersionChecked()
+	{
+		if (_versionToMark.Length == 0)
+		{
+			return;
+		}
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(_versionMarkerPath));
+			File.WriteAllText(_versionMarkerPath, _versionToMark);
+			_versionToMark = "";
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Не удалось записать маркер версии: " + ex.Message);
+		}
+	}
+
+	private void SleepInterruptible(int ms)	{
 		int step = 250;
 		for (int elapsed = 0; elapsed < ms; elapsed += step)
 		{

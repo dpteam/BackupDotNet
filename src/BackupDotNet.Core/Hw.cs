@@ -144,18 +144,81 @@ public static class Hw
 
 	public static ManagementObjectCollection Query(string ns, string wql)
 	{
+		return Query(ns, wql, null);
+	}
+
+	/// <summary>
+	/// Запрос WMI к указанной цели. <paramref name="target"/> = null или
+	/// локальная цель — как раньше, к этой машине; иначе к удалённому хосту
+	/// с его учётными данными.
+	///
+	/// Ошибку удалённого запроса пишем в журнал с именем хоста: без этого
+	/// при разборе «почему ВМ не видно» непонятно, куда именно не достучались.
+	/// </summary>
+	public static ManagementObjectCollection Query(string ns, string wql, WmiTarget target)
+	{
+		return Query(ns, wql, target, out _);
+	}
+
+	/// <summary>
+	/// То же, но с текстом ошибки. Нужно там, где важно объяснить человеку
+	/// причину: «нет прав» и «хост не отвечает» — разные проблемы, и лечатся
+	/// они по-разному.
+	/// </summary>
+	public static ManagementObjectCollection Query(string ns, string wql, WmiTarget target, out string error)
+	{
+		error = "";
 		try
 		{
-			ManagementScope scope = new ManagementScope("\\\\.\\" + ns);
+			ManagementScope scope = ((target == null) ? new ManagementScope("\\\\.\\" + ns) : target.Scope(ns));
 			scope.Connect();
 			using ManagementObjectSearcher s = new ManagementObjectSearcher(scope, new ObjectQuery(wql));
 			return s.Get();
 		}
 		catch (Exception ex)
 		{
-			Log.Debug("WMI " + ns + ": " + ex.Message);
+			error = DescribeWmiError(ex, target);
+			if (target != null && !target.IsLocal)
+			{
+				Log.Warn("WMI " + target.Host + " " + ns + ": " + error);
+			}
+			else
+			{
+				Log.Debug("WMI " + ns + ": " + ex.Message);
+			}
 			return null;
 		}
+	}
+
+	/// <summary>
+	/// Человеческое объяснение ошибки WMI. Код 0x800706BA («RPC-сервер
+	/// недоступен») человеку ничего не говорит, а причина обычно одна из двух:
+	/// закрыт порт или не те права.
+	/// </summary>
+	public static string DescribeWmiError(Exception ex, WmiTarget target)
+	{
+		string text = ex.Message;
+		string where = ((target != null && !target.IsLocal) ? (" на " + target.Host) : "");
+		// «RPC» ловится в обоих языках: «Сервер RPC недоступен» и
+		// «The RPC server is unavailable». Это всегда проблема связи, а не прав.
+		if (text.IndexOf("RPC", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("0x800706BA", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("не найден", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("не удалось разрешить", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("could not be resolved", StringComparison.OrdinalIgnoreCase) >= 0)
+		{
+			return "хост" + where + " недоступен: проверьте имя или IP, что машина включена, " +
+				"и что открыт порт 135 с правилами «Windows Management Instrumentation (WMI-In)»";
+		}
+		if (text.IndexOf("Access", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("отказано", StringComparison.OrdinalIgnoreCase) >= 0 ||
+			text.IndexOf("0x80070005", StringComparison.OrdinalIgnoreCase) >= 0)
+		{
+			return "отказано в доступе" + where +
+				": учётная запись должна входить в «Администраторы» или «Hyper-V Administrators» на этом хосте";
+		}
+		return text;
 	}
 
 	public static string Prop(ManagementBaseObject o, string name)

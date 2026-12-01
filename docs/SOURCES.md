@@ -250,6 +250,31 @@ URL для отправки показывается в карточке ком�
 
 Состояние ВМ, heartbeat, снимки, свободное место на дисках ВМ.
 
+Чтобы следить за **отдельным сервером** Hyper-V (а не той машиной, где стоит
+агент), укажите `host` и учётные данные:
+
+```json
+{ "id": "hv-node-01", "type": "hyperv", "jobName": "HV node-01",
+  "host": "hv-node-01", "username": "DOMAIN\\svc-monitor",
+  "passwordSecret": "hyperv.srv01", "timeoutSeconds": 40,
+  "checkHeartbeat": true, "checkDiskFree": true }
+```
+
+| Поле | Значение |
+|---|---|
+| `host` | Имя или IP сервера с Hyper-V. Пусто — эта машина |
+| `username` | Учётная запись: «Администратор» или «Hyper-V Administrators» на цели |
+| `passwordSecret` | Ключ в `config/secrets.json` (или `password` открытым текстом) |
+| `timeoutSeconds` | Таймаут WMI, по умолчанию 40: по сети запрос медленнее |
+
+Что нужно на целевом сервере: служба WinRM не требуется, но нужен DCOM —
+порт 135 и правила группы «Windows Management Instrumentation (WMI-In)».
+Проверка свободного места на удалённом хосте спрашивается через
+`Win32_LogicalDisk` у того же сервера, а не локально.
+
+Кластеры пока не поддерживаются отдельным типом: укажите адрес узла или
+VIP-адрес кластера, и мониторинг увидит ВМ, которые на нём работают.
+
 ### `esxi` — VMware ESXi
 
 ```json

@@ -404,9 +404,29 @@ public static class CompanyValidator
 		case "eventlog":
 		case "netconfig":
 		case "tasks":
-		case "hyperv":
 			// Параметры необязательные: коллекторы берут значения по умолчанию.
 			break;
+		case "hyperv":
+		{
+			// Пустой host — эта машина, ошибки нет. Заданный host должен
+			// быть доступен: иначе проверка будет молча падать в NODATA.
+			string hvHost = ReadPath(src, "host").Trim();
+			if (hvHost.Length == 0)
+			{
+				break;
+			}
+			int hvTimeout = Json.Int(ReadPath(src, "timeoutSeconds"), 40);
+			if (hvTimeout < 5 || hvTimeout > 600)
+			{
+				Warn(res, "timeoutSeconds", "таймаут Hyper-V — от 5 до 600 секунд");
+			}
+			string hvUser = ReadPath(src, "username").Trim();
+			if (hvUser.Length == 0)
+			{
+				Warn(res, "username", "для удалённого Hyper-V нужна учётная запись с правами на WMI (иначе используется учётная запись службы)");
+			}
+			break;
+		}
 		}
 	}
 

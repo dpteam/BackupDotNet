@@ -4770,6 +4770,26 @@ public class ApiHandler
 		case "hyperv":
 		{
 			ns["jobName"] = JobName(src, "ВМ");
+			// Хост: пусто — эта машина (как было), иначе удалённый сервер.
+			// Без переноса этих полей они молча терялись при сохранении,
+			// и удалённый Hyper-V настроить было невозможно.
+			string hvHost = Json.GetStr(src, "host", "").Trim();
+			ns["host"] = hvHost;
+			if (hvHost.Length > 0)
+			{
+				ns["username"] = Json.GetStr(src, "username", "").Trim();
+				ns["timeoutSeconds"] = Json.Int(Json.Get(src, "timeoutSeconds"), 40);
+				string hpwd = Json.GetStr(src, "password", "");
+				if (hpwd.Length > 0)
+				{
+					ns["password"] = hpwd;
+				}
+				string hkey = Json.GetStr(src, "passwordSecret", "");
+				if (hkey.Length > 0)
+				{
+					ns["passwordSecret"] = hkey;
+				}
+			}
 			ns["expectedRunning"] = ReadStringList(src, "expectedRunning");
 			ns["allowStopped"] = ReadStringList(src, "allowStopped");
 			Dictionary<string, object> cp = Json.AsObject(Json.Get(src, "checkpoints"));
@@ -4984,6 +5004,7 @@ public class ApiHandler
 		int ftpIdx = 0;
 		int mikrotikIdx = 0;
 		int esxiIdx = 0;
+		int hypervIdx = 0;
 		foreach (object o in sources)
 		{
 			Dictionary<string, object> src = Json.AsObject(o);
@@ -5026,6 +5047,22 @@ public class ApiHandler
 				}
 				break;
 			}
+			case "hyperv":
+			{
+				// Пароль нужен только для удалённого хоста: локальный Hyper-V
+				// работает под учётной записью службы.
+				string hvHost = Json.GetStr(src, "host", "");
+				if (hvHost.Length != 0)
+				{
+					hypervIdx++;
+					string hvSrcId = Json.GetStr(src, "id", "").Trim();
+					string hvKey = ((hypervIdx == 1)
+						? ("hyperv." + companyId)
+						: ("hyperv." + companyId + "." + (hvSrcId.Length > 0 ? Slugify(hvSrcId) : hypervIdx.ToString(CultureInfo.InvariantCulture))));
+					ApplySecret(src, "password", "passwordSecret", hvKey, existingKeys, warnings, "Hyper-V: пароль не задан — удалённый хост не опросится");
+				}
+				break;
+			}
 			case "mikrotik":
 			{
 				string host3 = Json.GetStr(src, "host", "");
@@ -5038,8 +5075,7 @@ public class ApiHandler
 				break;
 			}
 			case "esxi":
-			{
-				string host = Json.GetStr(src, "host", "");
+			{				string host = Json.GetStr(src, "host", "");
 				if (host.Length != 0)
 				{
 					esxiIdx++;

@@ -7525,7 +7525,15 @@
     ],
     'hyperv': [
       { key: 'jobName', label: 'Название задания', dflt: 'Hyper-V' },
-      { key: 'snapshotMaxAgeDays', label: 'Снимки старше, дней', type: 'number', dflt: 7 }
+      // Хост пустой — эта машина; иначе отдельный сервер Hyper-V.
+      { key: 'host', label: 'Сервер Hyper-V', dflt: '',
+        hint: 'пусто = эта машина' },
+      { key: 'username', label: 'Логин', dflt: '',
+        hint: 'домен\\пользователь с правами на WMI' },
+      { key: 'password', label: 'Пароль', type: 'password', dflt: '' },
+      // Ключ именно checkpoints.maxAgeDays: коллектор читает вложенное поле,
+      // а прежний snapshotMaxAgeDays не читался вообще — настройка не работала.
+      { key: 'checkpoints.maxAgeDays', label: 'Снимки старше, дней', type: 'number', dflt: 7 }
     ],
     'esxi': [
       { key: 'jobName', label: 'Название задания', dflt: 'ESXi', required: true },
@@ -7954,6 +7962,15 @@
 
     } else if (src.type === 'hyperv') {
       h += input('Имя задания', 'src.' + idx + '.jobName', src.jobName);
+      // Хост: пусто — эта машина. Так же, как у ESXi: можно добавить
+      // отдельный сервер Hyper-V и увидеть его ВМ.
+      h += input('Сервер Hyper-V', 'src.' + idx + '.host', src.host, 'text',
+        'пусто = эта машина; иначе имя или IP сервера с Hyper-V');
+      h += input('Логин', 'src.' + idx + '.username', src.username, 'text',
+        'домен\\пользователь; нужен «Администратор» или «Hyper-V Administrators»');
+      h += input('Пароль', 'src.' + idx + '.password', '', 'password',
+        src.hasPassword ? 'задан — оставьте пустым, чтобы не менять' : 'будет зашифрован в secrets.json');
+      h += input('Таймаут, с', 'src.' + idx + '.timeoutSeconds', src.timeoutSeconds || 40, 'number', 'WMI по сети медленнее локального');
       h += '<label class="fld"><span>Обязаны работать (по одной в строке)</span>' +
         '<textarea rows="3" data-f="src.' + idx + '.expectedRunning">' +
         esc((src.expectedRunning || []).join('\n')) + '</textarea>' +
@@ -7973,9 +7990,9 @@
       h += '<label class="chk"><input type="checkbox" data-src-diskfree="' + idx + '"' +
         (src.checkDiskFree !== false ? ' checked' : '') + '> Проверять свободное место на томах с .vhdx</label>';
       h += '<p class="muted" style="font-size:11.5px;margin:8px 0 0">' +
-        'Читается локально через WMI <code>root\\virtualization\\v2</code>. ' +
-        'Служба агента работает как LocalSystem, поэтому права на Hyper-V есть. ' +
-        'Каждая ВМ — отдельное задание.</p>';
+        'Читается через WMI <code>root\\virtualization\\v2</code> — локально или на указанном сервере. ' +
+        'Для удалённого хоста нужны порт 135, правила «Windows Management Instrumentation (WMI-In)» ' +
+        'и учётная запись «Администратор» или «Hyper-V Administrators». Каждая ВМ — отдельное задание.</p>';
 
     } else if (src.type === 'mikrotik') {
       h += input('Имя задания', 'src.' + idx + '.jobName', src.jobName);
